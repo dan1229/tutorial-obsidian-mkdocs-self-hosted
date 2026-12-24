@@ -1,6 +1,6 @@
 # This is the CD file I use to deploy my notes site
 # Like a normal GH Action you will place this in `.github/workflows` to use
-# Also put `preprocess_dataviews.py` in a `.scripts/` folder in your vault
+# Also put the three `.py` scripts in a `.scripts/` folder in your vault
 
 name: Build and Deploy MkDocs Site
 
@@ -8,6 +8,17 @@ on:
   push:
     branches:
       - main
+    # Optional: only deploy when these change, instead of on every push.
+    # This decides when the site builds, never which notes are published. If you
+    # untag a note outside these paths, start a deploy by hand to take it down.
+    # paths:
+    #   - 'Your Public Folder/**'
+    #   - '.scripts/**'
+    #   - '.overrides/**'
+    #   - 'mkdocs.yml'
+    #   - 'index.md'
+  # Lets you start a deploy by hand from the Actions tab
+  workflow_dispatch:
 
 # Needed so `mkdocs gh-deploy` can push to the gh-pages branch
 permissions:
@@ -37,39 +48,19 @@ jobs:
             "pymdown-extensions>=10.0" \
             mkdocs-simple-hooks
 
-      # Step 4: Filter files and copy to temporary directory
+      # Step 4: Copy only the notes that are allowed out
+      # Fails the build if one of them contains something that looks sensitive
       - name: Filter and Copy Public Notes
         run: |
           mkdir -p .site_content
-          # Define excluded folders that should never be published
-          EXCLUSION=("Journal" "TODO" "Feelings" "Private" "Templates")
-          
-          find . -type f -exec grep -l "#publish-me" {} \; | while IFS= read -r file; do
-            # Check if file is in an excluded folder
-            SKIP=0
-            for folder in "${EXCLUSION[@]}"; do
-              if [[ "$file" == *"/$folder/"* ]]; then
-                echo "Skipping excluded file: $file"
-                SKIP=1
-                break
-              fi
-            done
-            
-            # Only copy if not in excluded folder
-            if [ $SKIP -eq 0 ]; then
-              cp --parents "$file" .site_content/
-            fi
-          done
-          cp index.md .site_content/ || true
+          python .scripts/publish_filter.py --copy-to .site_content
           cp -r .overrides .site_content/ || true
-          echo "Files containing #publish-me (excluding excluded folders), index.md, and .overrides have been copied to .site_content/"
 
       # Step 5: Preprocess Obsidian Features
       - name: Preprocess Obsidian Features
         run: |
           python .scripts/preprocess_dataviews.py
-          find .site_content/ -type f -name "*.md" -exec sed -i 's/\[\[\(.*\)\]\]/[\1](\1.md)/g' {} \;
-          echo "Preprocessed Obsidian features in markdown files."
+          python .scripts/convert_wikilinks.py .site_content
 
       # Step 6: Build and Deploy MkDocs Site
       - name: Deploy MkDocs to GitHub Pages
